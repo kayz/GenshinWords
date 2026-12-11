@@ -1,3 +1,4 @@
+import WordListImport from '../components/WordListImport';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ContentPackageDependency, ContentPackageInfo, ContentPackagePreview } from '../../../shared/content-package';
@@ -63,7 +64,7 @@ export default function Content() {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
   const [preview, setPreview] = useState<ContentPackagePreview | null>(null);
-  const [phase, setPhase] = useState<'idle' | 'checking' | 'importing' | 'directory-checking' | 'directory-scanning' | 'directory-loading'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'checking' | 'importing' | 'directory-checking' | 'directory-scanning' | 'directory-loading' | 'word-import'>('idle');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [restartNotice, setRestartNotice] = useState(false);
@@ -202,6 +203,7 @@ export default function Content() {
     {error ? <div className="gw-error cp-feedback" role="alert"><p>{error}</p><p>看看提示里的原因，准备好对应的本机文件后，再让派蒙检查一次吧。</p></div> : null}
     {notice ? <div className="cp-notice cp-feedback" role="status"><p>{notice}</p>{restartNotice ? <p>导入的内容会在下次启动时生效。请自行关闭并重新打开应用，派蒙就能换好内容啦。</p> : null}</div> : null}
 
+    <WordListImport disabled={busy} onBusyChange={value => { operationLock.current = value; setPhase(value ? 'word-import' : 'idle'); }} onImported={async () => { await refreshPackages(); }} />
     <section className="cp-directories gw-panel" aria-labelledby="resource-directory-title">
       <h2 id="resource-directory-title">资源目录</h2>
       <p>已经解包的基础资料，可以直接选中它所在的目录；也可以选择放有 .gwcontent、.gwwords、.gwreading 文件的目录，让派蒙逐个检查。</p>

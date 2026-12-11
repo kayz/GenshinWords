@@ -5,10 +5,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { app } from 'electron';
 import { getBundledReadingPackagePaths, getReadingPackagesDir } from './paths';
 import { openProgressDb } from './progress-db';
-import { decodeReadingPackage, encodeReadingPackage, compareReadingPackageVersions, READING_PACKAGE_LIMITS } from './reading-package-format';
+import { decodeReadingPackage, encodeReadingPackage, compareReadingPackageVersions, canonicalReadingPackageJson, READING_PACKAGE_LIMITS } from './reading-package-format';
 import type { ValidatedReadingPackage, ReadingPackageParagraphs } from '../shared/reading-package';
 import type { ReadingDefinition } from './reading-bank-types';
 import type { ReadingPackageInfo, ReadingPackagePreview, ReadingPackageImportResult } from '../shared/reading-package-management';
+import type { TravelerChoice } from '../shared/traveler';
+import travelerCoverPaths from '../shared/reading-traveler-covers.json';
 
 interface RegistryEntry { id: string; digest: string; info: ReadingPackageInfo }
 interface Registry {
@@ -16,7 +18,10 @@ interface Registry {
   questions: Record<string, string>; versions: Record<string, Record<string, string>>;
   unitOwners: Record<string, Record<string, string[]>>;
 }
-interface Revision { validated: ValidatedReadingPackage; units: ReadingDefinition[]; legacyUnits: ReadingDefinition[] }
+interface Revision {
+  validated: ValidatedReadingPackage; units: ReadingDefinition[]; legacyUnits: ReadingDefinition[];
+  travelerCovers?: Record<TravelerChoice, string>;
+}
 interface Store {
   root: string; bundles: string[]; registry: Registry; revisions: Map<string, Revision>;
   active: Map<string, Revision>; errors: ReadingPackageInfo[]; initializing: boolean;
@@ -27,6 +32,12 @@ const previews = new Map<string, PreviewToken>();
 export const activeReadingUnits: ReadingDefinition[] = [];
 export const activeLegacyReadingUnits: ReadingDefinition[] = [];
 const DIGEST = /^[a-f0-9]{64}$/;
+const BUILT_IN_ID = 'genshinwords.base';
+// The branded fallback from the first full bundle may still be pinned by older attempts.
+const FORMER_BOOK_COVER = '29b79633d6933ebbf02cfbea0c5193b4459d4effefc65e6d9bb02a7bec662792.webp';
+const FORMER_LEVEL_IDS = new Set([
+  'entry', 'sh-zhongkao', 'gaokao', 'sh-gaokao', 'cet4', 'cet6', 'ielts', 'toefl',
+].map(level => 'genshinwords.level.' + level));
 
 function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error); }
 function emptyRegistry(): Registry { return { formatVersion: 1, active: [], questions: {}, versions: {}, unitOwners: {} }; }
@@ -70,7 +81,10 @@ function createRevision(validated: ValidatedReadingPackage): Revision {
       passage.coverPath = imagePaths.get(passage.coverPath) ?? passage.coverPath;
     return copy;
   };
-  return freezeContent({ validated, units: validated.units.map(remap), legacyUnits: validated.legacyUnits.map(remap) });
+  const aether = imagePaths.get(travelerCoverPaths.aether);
+  const lumine = imagePaths.get(travelerCoverPaths.lumine);
+  const travelerCovers = validated.data.manifest.id === BUILT_IN_ID && aether && lumine ? { aether, lumine } : undefined;
+  return freezeContent({ validated, units: validated.units.map(remap), legacyUnits: validated.legacyUnits.map(remap), travelerCovers });
 }
 function loadRevision(store: Store, digest: string): Revision {
   const cached = store.revisions.get(digest);
@@ -156,8 +170,54 @@ function publishArrays(store: Store): void {
     for (const unit of revision.legacyUnits) if (!legacySeen.has(unit.id)) { legacySeen.add(unit.id); activeLegacyReadingUnits.push(unit); }
   }
 }
-function checkConflicts(store: Store, value: ValidatedReadingPackage): 'install' | 'upgrade' | 'unchanged' {
+interface CatalogTransfer {
+  history: Map<string, Map<string, Set<string>>>;
+  retired: Set<string>;
+}
+
+function comparableUnits(value: ValidatedReadingPackage) {
+  return new Map([...value.units, ...value.legacyUnits].map(unit => {
+    const { coverPath: _path, coverFocus: _focus, paper, ...definition } = unit;
+    const paperContent = paper && {
+      ...paper,
+      passages: paper.passages.map(({ coverPath: _cover, coverFocus: _crop, ...passage }) => passage),
+    };
+    return [unit.id, canonicalReadingPackageJson({
+      ...definition, paper: paperContent, paragraphs: value.paragraphs[unit.id],
+    })];
+  }));
+}
+
+function catalogTransfer(store: Store, value: ValidatedReadingPackage, builtIn: boolean): CatalogTransfer {
+  const history: CatalogTransfer['history'] = new Map(), retired = new Set<string>();
+  if (!builtIn || value.data.manifest.id !== BUILT_IN_ID ||
+      compareReadingPackageVersions(value.data.manifest.version, '1.2.0') < 0) return { history, retired };
+  const candidates = [...store.revisions.values()].filter(revision =>
+    FORMER_LEVEL_IDS.has(revision.validated.data.manifest.id));
+  if (!candidates.length) return { history, retired };
+  const next = comparableUnits(value);
+  for (const revision of candidates) {
+    const previous = revision.validated;
+    const owner = previous.data.manifest.id;
+    const allowed = history.get(owner) ?? new Map<string, Set<string>>();
+    history.set(owner, allowed);
+    let allMatch = true;
+    for (const [unitId, content] of comparableUnits(previous)) {
+      if (next.get(unitId) !== content) { allMatch = false; continue; }
+      const fingerprints = allowed.get(unitId) ?? new Set<string>();
+      fingerprints.add(previous.unitFingerprints[unitId]);
+      allowed.set(unitId, fingerprints);
+    }
+    if (allMatch && store.registry.active.some(entry => entry.id === owner && entry.digest === previous.digest))
+      retired.add(owner);
+  }
+  return { history, retired };
+}
+
+function checkConflicts(store: Store, value: ValidatedReadingPackage, transfer?: CatalogTransfer): 'install' | 'upgrade' | 'unchanged' {
   const manifest = value.data.manifest;
+  const transferred = (owner: string, unitId: string, hash: string) =>
+    transfer?.history.get(owner)?.get(unitId)?.has(hash);
   if (!safeRecordKey(manifest.id) || Object.keys(value.questionFingerprints).some(id => !safeRecordKey(id)))
     throw new Error('阅读包使用了保留编号。');
   const existingVersion = store.registry.versions[manifest.id]?.[manifest.version];
@@ -169,14 +229,15 @@ function checkConflicts(store: Store, value: ValidatedReadingPackage): 'install'
   for (const [id, fingerprint] of Object.entries(value.unitFingerprints)) {
     if (!safeRecordKey(id)) throw new Error('阅读包使用了保留编号。');
     for (const [owner, hashes] of Object.entries(store.registry.unitOwners[id] ?? {}))
-      if (owner !== manifest.id && hashes.some(hash => hash !== fingerprint))
+      if (owner !== manifest.id && hashes.some(hash => hash !== fingerprint && !transferred(owner, id, hash)))
         throw new Error('阅读篇目编号与另一阅读包的历史内容冲突：' + id);
   }
   for (const [id, revision] of store.active) {
     if (id === manifest.id) continue;
     for (const [unitId, fingerprint] of Object.entries(value.unitFingerprints)) {
       const previous = revision.validated.unitFingerprints[unitId];
-      if (previous && previous !== fingerprint) throw new Error('阅读篇目编号与另一阅读包的内容冲突：' + unitId);
+      if (previous && previous !== fingerprint && !transferred(id, unitId, previous))
+        throw new Error('阅读篇目编号与另一阅读包的内容冲突：' + unitId);
     }
   }
   // Archived packages retain question identities, including revisions no longer in the catalog.
@@ -187,7 +248,8 @@ function checkConflicts(store: Store, value: ValidatedReadingPackage): 'install'
     }
     if (revision.validated.data.manifest.id !== manifest.id) for (const [id, fingerprint] of Object.entries(value.unitFingerprints)) {
       const previous = revision.validated.unitFingerprints[id];
-      if (previous && previous !== fingerprint) throw new Error('阅读篇目编号与另一阅读包的历史内容冲突：' + id);
+      if (previous && previous !== fingerprint && !transferred(revision.validated.data.manifest.id, id, previous))
+        throw new Error('阅读篇目编号与另一阅读包的历史内容冲突：' + id);
     }
   }
   const previous = store.registry.active.find(entry => entry.id === manifest.id);
@@ -259,13 +321,15 @@ function loadPinnedRevisions(store: Store): void {
   }
 }
 function activate(store: Store, value: ValidatedReadingPackage, builtIn: boolean): ReadingPackageImportResult {
-  const action = checkConflicts(store, value);
-  const revision = archiveRevision(store, value);
+  const transfer = catalogTransfer(store, value, builtIn);
+  const action = checkConflicts(store, value, transfer);
+  const revision = store.revisions.get(value.digest) ?? archiveRevision(store, value);
   const existing = store.registry.active.find(entry => entry.id === value.data.manifest.id);
   const info = infoFor(value, builtIn || Boolean(existing?.info.builtIn));
-  if (action === 'unchanged' && store.active.has(info.id)) return { package: info, action: 'unchanged' };
+  if (action === 'unchanged' && store.active.has(info.id) && !transfer.retired.size) return { package: info, action: 'unchanged' };
   pinNullSessions(store, store.active.size ? undefined : revision);
   const registry = structuredClone(store.registry);
+  registry.active = registry.active.filter(entry => !transfer.retired.has(entry.id));
   const entry = { id: info.id, digest: value.digest, info };
   const index = registry.active.findIndex(item => item.id === info.id);
   if (index < 0) registry.active.push(entry); else registry.active[index] = entry;
@@ -273,8 +337,10 @@ function activate(store: Store, value: ValidatedReadingPackage, builtIn: boolean
   rememberUnitIdentities(registry, value);
   (registry.versions[info.id] ??= {})[info.version] = value.digest;
   writeRegistry(store, registry);
-  store.registry = registry; store.revisions.set(value.digest, revision); store.active.set(info.id, revision);
-  store.errors = store.errors.filter(error => error.id !== info.id && error.id !== 'registry');
+  store.registry = registry; store.revisions.set(value.digest, revision);
+  for (const id of transfer.retired) store.active.delete(id);
+  store.active.set(info.id, revision);
+  store.errors = store.errors.filter(error => error.id !== info.id && error.id !== 'registry' && !transfer.retired.has(error.id));
   publishArrays(store);
   return { package: info, action: action === 'install' ? 'installed' : action === 'upgrade' ? 'upgraded' : 'unchanged' };
 }
@@ -306,7 +372,7 @@ export function ensureReadingPackages(): void {
       const revision = loadRevision(store, entry.digest);
       const manifest = revision.validated.data.manifest;
       if (manifest.id !== entry.id || manifest.version !== entry.info.version) throw new Error('阅读包目录与存档不一致。');
-      const appVersion = app?.getVersion?.() ?? '1.0.0';
+      const appVersion = app?.getVersion?.() ?? programVersion;
       if (compareReadingPackageVersions(appVersion, manifest.minAppVersion) < 0 ||
         (manifest.maxAppVersion && compareReadingPackageVersions(appVersion, manifest.maxAppVersion) > 0))
         throw new Error('此阅读包与当前应用版本不兼容。');
@@ -333,6 +399,18 @@ export function ensureReadingPackages(): void {
   store.initializing = false;
 }
 function store(): Store { ensureReadingPackages(); return currentStore!; }
+
+export function selectReadingCover(coverPath: string, choice: TravelerChoice): string {
+  const [namespace, digest, file] = coverPath.split('/');
+  if (namespace !== 'gwreading') return coverPath;
+  const current = store();
+  const revision = current.revisions.get(digest);
+  if (revision?.travelerCovers?.lumine === coverPath) return revision.travelerCovers[choice];
+  if (revision?.validated.data.manifest.id === BUILT_IN_ID && file === FORMER_BOOK_COVER) {
+    return current.active.get(BUILT_IN_ID)?.travelerCovers?.[choice] ?? coverPath;
+  }
+  return coverPath;
+}
 export function bindUnversionedReadingSessions(): void { pinNullSessions(store()); }
 export function listReadingPackages(): ReadingPackageInfo[] {
   const state = store();
@@ -382,7 +460,8 @@ export function getReadingParagraphs(unitId: string, revisionDigest?: string | n
 export function getReadingPackageMetadata(unitId: string, revisionDigest?: string | null) {
   const state = store(), digest = revisionDigest || getReadingContentRevision(unitId);
   const revision = loadRevision(state, digest), manifest = revision.validated.data.manifest;
-  const active = state.active.get(manifest.id);
+  const active = state.active.get(manifest.id) ??
+    (FORMER_LEVEL_IDS.has(manifest.id) ? state.active.get(BUILT_IN_ID) : undefined);
   return { contentVersion: manifest.version, packageName: manifest.name,
     updateAvailable: Boolean(active && active.validated.digest !== digest && active.units.some(unit => unit.id === unitId)) };
 }

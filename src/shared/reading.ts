@@ -18,7 +18,16 @@ export interface ReadingUnitSummary {
   kind?: 'single' | 'paper'; passageCount?: number; estimatedMinutes?: number; id: string; title: string; level: ReadingLevel; wordCount: number; questionCount: number;
   answered: number; firstCorrect: number; rewarded: number; background: string;
   completionStatus: ReadingCompletionStatus;
+  completedAttemptId?: string;
 }
+/** Random draw from passages that have never had a submitted round. */
+export function drawReadingUnit<T extends Pick<ReadingUnitSummary, 'id' | 'completionStatus'>>(
+  units: readonly T[], excludeId?: string,
+): T | undefined {
+  const available = units.filter(item => item.id !== excludeId && item.completionStatus === 'unsubmitted');
+  return available[Math.floor(Math.random() * available.length)];
+}
+
 export interface ReadingUnit extends ReadingUnitSummary {
   answers?: Record<string, string>; answerResults?: Record<string, ReadingAnswerResult>; answersViewed?: boolean;
   paperResult?: ReadingPaperResult | null; rewardAnimationPending?: boolean;

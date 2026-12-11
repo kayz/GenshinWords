@@ -18,6 +18,12 @@ extraResources:
     to: content
     filter:
       - '**/*'
+      - '!reading{,/**/*}'
+      - '!reading-bundled{,/**/*}'
+  - from: content/reading-bundled
+    to: content/reading
+    filter:
+      - 'base.gwreading'
   - from: resources
     to: icons
     filter:

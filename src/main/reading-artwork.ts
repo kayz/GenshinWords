@@ -2,6 +2,9 @@ import fs from 'node:fs/promises';
 import sharp from 'sharp';
 import { getImagePath } from './paths';
 import { getReadingDocument } from './reading';
+import { selectReadingCover } from './reading-package-store';
+import { getSetting } from './progress-db';
+import { normalizeTraveler } from '../shared/traveler';
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const MAX_BANNERS = 12;
@@ -53,11 +56,12 @@ export async function getReadingBannerBuffer(unitId: string, passageId?: string,
   const unit = passageId ? document.unit.sections?.find(section=>section.id===passageId) : document.unit;
   if(!unit)throw new Error("阅读篇目不存在");
   if (!unit.coverPath) return null;
-  const key = `${unit.coverPath}:${unit.coverFocus.x}:${unit.coverFocus.y}`;
+  const cover = selectReadingCover(unit.coverPath, normalizeTraveler(getSetting('traveler')) ?? 'lumine');
+  const key = `${cover}:${unit.coverFocus.x}:${unit.coverFocus.y}`;
   let pending = bannerCache.get(key);
   if (!pending) {
     if (bannerCache.size >= MAX_BANNERS) bannerCache.delete(bannerCache.keys().next().value!);
-    pending = renderBanner(unit.coverPath, unit.coverFocus);
+    pending = renderBanner(cover, unit.coverFocus);
     bannerCache.set(key, pending);
     pending.catch(() => bannerCache.delete(key));
   }

@@ -1,3 +1,4 @@
+import type { WordListPreview, WordListImportResult } from './word-list-import';
 import type { ResourceDirectoryStatus, ResourceDirectoryPreview, ResourceDirectoryLoadResult } from './resource-directory';
 import type { ContentPackageInfo, ContentPackagePreview, ContentPackageImportResult } from './content-package';
 import type {
@@ -20,6 +21,8 @@ export interface IpcContract {
   'contentPackages:list': Call<[], ContentPackageInfo[]>;
   'contentPackages:previewImport': Call<[], ContentPackagePreview | null>;
   'contentPackages:import': Call<[token: string], ContentPackageImportResult>;
+  'wordList:preview': Call<[], WordListPreview | null>;
+  'wordList:import': Call<[token: string, name: string], WordListImportResult>;
   'books:list': Call<[], BookSummary[]>;
   'coverage:list': Call<[], Coverage[]>;
   'settings:get': Call<[key: SettingKey, fallback?: string], string>;
@@ -73,6 +76,7 @@ export const apiChannels = {
   getResourceDirectories: 'resourceDirectories:get', previewResourceDirectory: 'resourceDirectories:preview',
   rescanResourceDirectory: 'resourceDirectories:rescan', loadResourceDirectory: 'resourceDirectories:load',
   listContentPackages: 'contentPackages:list', previewContentPackageImport: 'contentPackages:previewImport', importContentPackage: 'contentPackages:import',
+  previewWordListImport: 'wordList:preview', importWordList: 'wordList:import',
   contentAvailable: 'content:available', listBooks: 'books:list', listCoverage: 'coverage:list',
   getSetting: 'settings:get', setSetting: 'settings:set', getStats: 'stats:get', buildSession: 'session:build', nextStudyBatch: 'session:next',
   getWord: 'word:get', getPronunciation: 'word:pronunciation', rateReview: 'review:rate',

@@ -62,3 +62,13 @@
   .cp-facts > div { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
   .cp-heading > h2, .cp-heading > h3 { flex-basis: 100%; }
 }
+.cp-word-import { margin-block: 1.5rem; min-width: 0; }
+.cp-word-import > h2 { margin-top: 0; }
+.cp-word-preview { margin-top: 1.25rem; }
+.cp-word-preview > label { display: block; margin-bottom: .5rem; color: var(--color-gold); }
+.cp-word-preview > input { display: block; width: min(100%, 30rem); box-sizing: border-box; }
+.cp-word-results { max-height: 20rem; overflow: auto; margin-block: .8rem; }
+.cp-word-results table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
+.cp-word-results th, .cp-word-results td { padding: .65rem; border-bottom: 1px solid #71809866; overflow-wrap: anywhere; vertical-align: top; }
+.cp-word-results th:nth-child(1), .cp-word-results th:nth-child(2) { width: 22%; }
+.cp-word-preview details { margin-block: 1rem; }

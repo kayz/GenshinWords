@@ -1,6 +1,6 @@
 {
   "name": "genshin-words",
-  "version": "1.3.1",
+  "version": "1.4.1",
   "description": "Local Genshin Impact dialogue vocabulary trainer (non-commercial)",
   "main": "./out/main/index.js",
   "author": "GenshinWords",
@@ -12,8 +12,8 @@
     "typecheck": "node scripts/typecheck.cjs",
     "postinstall": "electron-builder install-app-deps",
     "build:win": "npm run build:installer",
-    "build:installer": "npm run typecheck && npm run build && electron-builder --config electron-builder.install.yml --win nsis --x64 --publish never",
-    "build:portable": "npm run reading:build-base && npm run check:content && npm run typecheck && npm run build && electron-builder --win portable --x64 --publish never",
+    "build:installer": "npm run typecheck && npm run build && npm run reading:build-bundled && electron-builder --config electron-builder.install.yml --win nsis --x64 --publish never",
+    "build:portable": "npm run reading:build-base && npm run check:content && npm run typecheck && npm run build && npm run reading:build-bundled && electron-builder --win portable --x64 --publish never",
     "pack:assets": "node scripts/pack-assets.mjs",
     "check:content": "node scripts/check-content.mjs",
     "test:blockers": "node --test tests/blockers.test.cjs",
@@ -36,9 +36,10 @@
     "reading:validate": "node scripts/reading-package.cjs validate",
     "reading:pack": "node scripts/reading-package.cjs pack",
     "reading:build-base": "node scripts/reading-package.cjs pack reading-library/base --out content/reading/base.gwreading",
+    "reading:build-bundled": "node scripts/build-bundled-reading.cjs",
     "prebuild": "npm run reading:build-base && npm run words:build-base",
-    "predev": "npm run reading:build-base && npm run words:build-base",
-    "prestart": "npm run reading:build-base && npm run words:build-base",
+    "predev": "npm run reading:build-base && npm run words:build-base && npm run reading:build-bundled",
+    "prestart": "npm run reading:build-base && npm run words:build-base && npm run reading:build-bundled",
     "test:reading-packages": "node --test tests/reading-package-migration.test.cjs tests/reading-packages.test.cjs tests/reading-package-format.test.cjs tests/reading-source-version.test.cjs",
     "check:reading-packages-interface": "node scripts/check-reading-packages-interface.cjs",
     "content:validate": "node scripts/content-package.cjs validate",
@@ -48,7 +49,8 @@
     "check:content-packages-interface": "node scripts/check-content-packages-interface.cjs",
     "test:resource-directories": "node --test tests/resource-directory-raw.test.cjs tests/resource-directories.test.cjs",
     "test:installer-base": "node --test tests/installer-base.test.cjs",
-    "check:resource-directories-interface": "node scripts/check-resource-directories-interface.cjs"
+    "check:resource-directories-interface": "node scripts/check-resource-directories-interface.cjs",
+    "test:word-list": "node --test tests/word-list-import.test.cjs"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

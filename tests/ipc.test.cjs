@@ -2,12 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fixture } = require('./helpers/practice-fixture.cjs');
 
-test('50 个公开方法与主进程通道一一对应，转发参数和返回值', async t => {
+test('52 个公开方法与主进程通道一一对应，转发参数和返回值', async t => {
   const f = fixture(t);
   const { createApi, apiChannels } = f.context.load('../shared/ipc');
   const { handlers } = f.context.load('ipc');
-  assert.equal(Object.keys(apiChannels).length, 50);
-  assert.equal(new Set(Object.values(apiChannels)).size, 50);
+  assert.equal(Object.keys(apiChannels).length, 52);
+  assert.equal(new Set(Object.values(apiChannels)).size, 52);
   assert.deepEqual(Object.values(apiChannels).sort(), Object.keys(handlers).sort());
   const calls = [];
   const result = { marker: 'result' };

@@ -50,6 +50,10 @@ export function getBundledReadingPackagePath(): string | null {
 }
 export function getBundledReadingPackagePaths(): string[] {
   const directory = path.join(getBundledContentDir(), 'reading');
+  if (!app.isPackaged) {
+    const full = path.join(getBundledContentDir(), 'reading-bundled', 'base.gwreading');
+    if (fs.existsSync(full)) return [full];
+  }
   try {
     return fs.readdirSync(directory).filter(name => name.toLowerCase().endsWith('.gwreading')).sort()
       .map(name => path.join(directory, name)).filter(file => {

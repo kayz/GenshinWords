@@ -11,7 +11,6 @@ function packageError(error: unknown): string {
 
 const actionLabels = { install: '新增阅读包', upgrade: '更新已有阅读包', unchanged: '已安装相同版本，无需更新' };
 
-/** Import is offered in the directory, after the reading page has saved its draft. */
 export default function ReadingPackageManager({ onImported, onBusyChange }: Props) {
   const [packages, setPackages] = useState<ReadingPackageInfo[]>([]);
   const [loading, setLoading] = useState(true);

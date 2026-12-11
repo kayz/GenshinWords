@@ -1,3 +1,4 @@
+import { previewWordListFile, importWordList } from './word-list-import';
 import { getResourceDirectoryStatus, previewResourceDirectory, scanConfiguredResourceDirectory, loadResourceDirectory } from './resource-directories';
 import { listManagedContentPackages, previewManagedContentPackage, importManagedContentPackage } from './content-management';
 import { ipcMain, BrowserWindow, dialog, type IpcMainInvokeEvent } from 'electron';
@@ -75,6 +76,13 @@ export const handlers: IpcHandlers<IpcMainInvokeEvent> = {
     return selected.canceled || !selected.filePaths[0] ? null : previewManagedContentPackage(selected.filePaths[0]);
   },
   'contentPackages:import': (_e, token) => importManagedContentPackage(token),
+  'wordList:preview': async event => {
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const options = { title: '选择单词表', properties: ['openFile'] as Array<'openFile'>, filters: [{ name: '单词表', extensions: ['txt', 'csv', 'tsv'] }] };
+    const selected = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+    return selected.canceled || !selected.filePaths[0] ? null : previewWordListFile(selected.filePaths[0]);
+  },
+  'wordList:import': (_event, token, name) => importWordList(token, name),
   'books:list': () => listBooks(),
   'coverage:list': () => listCoverage(),
   'settings:get': (_e, key, fallback) => key === 'studyOrder' ? getStudyOrder() : key === 'studySize' ? normalizeStudySize(getSetting(key, '10')) : getSetting(key, fallback ?? ''),

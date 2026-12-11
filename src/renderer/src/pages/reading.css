@@ -2,7 +2,6 @@
 .rd-intro { max-width: 48rem; }
 .rd-levels, .rd-toolbar { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1.1rem 0; }
 .rd-level-active { border-color: var(--color-gold); background: #3a4350; color: #ffe0a2; }
-.rd-catalog-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .5rem 1rem; }
 .rd-packages { min-width: 0; margin-block: 1.4rem; overflow-wrap: anywhere; }
 .rd-packages-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .8rem 1.5rem; }
 .rd-packages-heading > div { flex: 1 1 24rem; min-width: 0; }
@@ -30,13 +29,8 @@
 .rd-page h2, .rd-page h3, .rd-page h4 { font-family: var(--font-display); font-weight: 500; line-height: 1.5; }
 .rd-page h2 { margin-block: 1.2rem .6rem; font-size: 1.6rem; }
 .rd-page h3 { font-size: 1.25rem; }
-.rd-catalog { display: grid; gap: 1rem; margin-block: 1.2rem; }
-.rd-unit-card { min-width: 0; }
 .rd-reading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .9rem; }
 .rd-reading-meta > span { white-space: nowrap; }
-.rd-unit-card h3 { margin: .2rem 0 1rem; font-size: 1.5rem; }
-.rd-unit-title { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem 1rem; margin: .2rem 0 1rem; }
-.rd-unit-title h3 { margin: 0; }
 .rd-completion-badge { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid #6c8ca5; background: #102035; color: #b7dcf0; padding: .2rem .65rem; font-size: .85rem; white-space: nowrap; }
 .rd-completion-perfect { border-color: #af9159; background: #3b3527; color: #ffe0a2; }
 .rd-analysis-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
@@ -165,3 +159,11 @@
   .rd-shared-pool { margin: .8rem; padding: .8rem 1rem; }
   .rd-word-pool { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
 }
+
+.rd-training-progress { margin-block: .75rem 1rem; }
+.rd-package-tools { margin-top: 1.5rem; }
+.rd-package-tools:not([open]) > :not(summary), .rd-reading-history:not([open]) > :not(summary) { display: none; }
+.rd-package-tools > summary, .rd-reading-history > summary { color: var(--color-gold); cursor: pointer; }
+.rd-reading-history ul { list-style: none; padding: 0; max-height: 19rem; overflow: auto; }
+.rd-reading-history li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1rem; border-bottom: 1px solid #71809855; padding: .4rem 0; }
+.rd-reading-history li button { text-align: left; overflow-wrap: anywhere; }

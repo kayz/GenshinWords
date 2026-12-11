@@ -8,7 +8,7 @@ import { resolveReadingLocation } from './reading-location';
 import { bindUnversionedReadingSessions, getReadingDefinition, getReadingParagraphs, getReadingContentRevision,
   getReadingPackageMetadata, getReadingRevisionUnits, getReadingKnownDefinitions } from './reading-package-store';
 import {
-  READING_LEVELS, type ReadingLevel, type ReadingUnitSummary, type ReadingUnit, type ReadingCompletionStatus,
+  READING_LEVELS, type ReadingLevel, type ReadingUnitSummary, type ReadingUnit,
   type ReadingAnswerResult, type ReadingAnalysis, type ReadingDocument, type ReadingPaperResult,
 } from '../shared/reading';
 import type { ReadingRewardEntry } from '../shared/rewards';
@@ -110,23 +110,26 @@ function publicQuestion(question: BankQuestion) {
 /** Completion belongs to a submitted passage, independently of first-answer rewards.
  * Keep a historical perfect round even after a learner starts another draft.
  * Historical group results are restricted to this passage's question IDs. */
-function completionStatus(unit: ReadingDefinition): ReadingCompletionStatus {
+function completionProgress(unit: ReadingDefinition): Pick<ReadingUnitSummary, 'completionStatus' | 'completedAttemptId'> {
   const owners = [unit.id, ...new Set(getReadingKnownDefinitions().legacyUnits.filter(old =>
     old.paper?.passages.some(passage => passage.id === unit.id)).map(old => old.id))];
   const rows = openProgressDb().prepare(
-    'SELECT paper_result_json FROM reading_sessions WHERE unit_id IN (' + owners.map(() => '?').join(',') +
+    'SELECT id, unit_id, paper_result_json FROM reading_sessions WHERE unit_id IN (' + owners.map(() => '?').join(',') +
     ') AND paper_version=? AND paper_result_json IS NOT NULL ORDER BY created_at DESC,rowid DESC',
-  ).iterate(...owners, PAPER_VERSION) as Iterable<{ paper_result_json: string }>;
-  let completed = false;
+  ).iterate(...owners, PAPER_VERSION) as Iterable<{ id: string; unit_id: string; paper_result_json: string }>;
+  let completedAttemptId: string | undefined;
   for (const row of rows) {
     let results: ReadingPaperResult['questionResults'] | undefined;
     try { results = (JSON.parse(row.paper_result_json) as ReadingPaperResult | null)?.questionResults; }
     catch { continue; }
-    if (!unit.questions.length || !unit.questions.every(question => typeof results?.[question.id]?.correct === 'boolean')) continue;
-    completed = true;
-    if (unit.questions.every(question => results![question.id].correct)) return 'perfect';
+    if (!results) continue;
+    const answers = row.unit_id === unit.id ? Object.values(results) : unit.questions.map(question => results[question.id]);
+    if (!answers.length || !answers.every(answer => typeof answer?.correct === 'boolean')) continue;
+    completedAttemptId ??= row.id;
+    if (answers.every(answer => answer.correct))
+      return { completionStatus: 'perfect', completedAttemptId: row.id };
   }
-  return completed ? 'completed' : 'unsubmitted';
+  return { completionStatus: completedAttemptId ? 'completed' : 'unsubmitted', completedAttemptId };
 }
 function summary(unit: ReadingDefinition, revision?: string | null): ReadingUnitSummary {
   ensureReadingSchema();
@@ -148,7 +151,7 @@ function summary(unit: ReadingDefinition, revision?: string | null): ReadingUnit
       (loadParagraphs(unit.id, revision).en.get(unit.id)!.join(' ').match(/[A-Za-z]+(?:['’-][A-Za-z]+)*/g) || []).length : unit.wordCount) /
       (unit.level === 'entry' ? 60 : unit.level === 'sh_zhongkao' ? 80 : 110) + unit.questions.length * 0.65)),
     questionCount: unit.questions.length, answered: first.answered, firstCorrect: first.firstCorrect, rewarded,
-    completionStatus: completionStatus(unit),
+    ...completionProgress(unit),
     ...getReadingPackageMetadata(unit.id, revision),
   };
 }

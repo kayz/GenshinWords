@@ -156,3 +156,15 @@ window.api.getResourceDirectories().then(status => { if (status.raw) status.raw.
 window.api.previewResourceDirectory().then(preview => preview.canLoad);
 // @ts-expect-error Counts keep their numeric result type across IPC.
 window.api.loadResourceDirectory('token').then(result => { const bad: string = result.loadedCount; return bad; });
+
+async function wordListContractChecks() {
+  const preview = await window.api.previewWordListImport();
+  if (preview) {
+    const result = await window.api.importWordList(preview.token, '我的词书');
+    const count: number = result.count;
+    void count;
+    // @ts-expect-error token 必须是字符串。
+    await window.api.importWordList(123, '我的词书');
+  }
+}
+void wordListContractChecks;

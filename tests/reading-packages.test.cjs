@@ -34,6 +34,55 @@ function revise(data,version='1.1.0'){
 }
 function reopen(f){return loadMain(f.contentPath,f.progressPath,{bundledReadingPackagePath:null});}
 
+test('random draw excludes submitted passages regardless of score', async t => {
+  const f = packageFixture(t);
+  const { drawReadingUnit } = f.context.load('../shared/reading');
+  const data = dataFor(f);
+  await install(f, data);
+  const unit = f.reading.getReadingUnit(data.units[0].definition.id);
+  assert.equal(drawReadingUnit(f.reading.listReadingUnits())?.id, unit.id);
+  const submitted = answers(data);
+  const first = data.units[0].definition.questions[0];
+  submitted[first.id] = first.options.find(option => option.id !== first.expected).id;
+  f.reading.submitReadingPaper(unit.attemptId, submitted, 'random-draw-submit');
+  f.context.close();
+
+  const restored = reopen(f);
+  try {
+    const units = restored.load('reading').listReadingUnits();
+    assert.equal(units[0].completionStatus, 'completed');
+    assert.equal(units[0].completedAttemptId, unit.attemptId);
+    assert.equal(drawReadingUnit(units), undefined);
+  } finally { restored.close(); }
+});
+
+test('bundled book cover follows the saved traveler within the same reading attempt', async t => {
+  const f = packageFixture(t);
+  const data = dataFor(f, { packageId: 'genshinwords.base', version: '1.3.1' });
+  const paths = require('../src/shared/reading-traveler-covers.json');
+  const base = f.format.decodeReadingPackage(fs.readFileSync(path.join(root, 'content/reading/base.gwreading'))).data;
+  const [lumine, aether] = base.images.filter(image => image.mimeType === 'image/webp');
+  assert.ok(lumine && aether && lumine.sha256 !== aether.sha256);
+  data.images = [{ ...lumine, path: paths.lumine }, { ...aether, path: paths.aether }];
+  data.units[0].definition.coverPath = paths.lumine;
+  const file = fileFor(f, data);
+  const context = loadMain(f.contentPath, f.progressPath, { bundledReadingPackagePath: file });
+  try {
+    const reading = context.load('reading');
+    const progress = context.load('progress-db');
+    const { getReadingBannerBuffer } = context.load('reading-artwork');
+    const { id, attemptId } = reading.getReadingUnit(data.units[0].definition.id);
+    const defaultCover = await getReadingBannerBuffer(id, undefined, attemptId);
+    progress.setSetting('traveler', 'aether');
+    const aetherCover = await getReadingBannerBuffer(id, undefined, attemptId);
+    progress.setSetting('traveler', 'lumine');
+    assert.ok(defaultCover?.length && aetherCover?.length);
+    assert.notDeepEqual(aetherCover, defaultCover);
+    assert.deepEqual(await getReadingBannerBuffer(id, undefined, attemptId), defaultCover);
+    assert.equal(reading.getReadingUnit(id).attemptId, attemptId);
+  } finally { context.close(); }
+});
+
 test('reading packages: self-contained clean import works without materials.db or loose images',async t=>{
   const f=packageFixture(t),data=dataFor(f);assert.deepEqual(f.reading.listReadingUnits(),[]);
   assert.equal(fs.existsSync(path.join(f.directory,'materials.db')),false);assert.equal(fs.existsSync(path.join(f.directory,'images')),false);
@@ -230,4 +279,48 @@ test('reading packages: multiple bundled packages activate together', async t =>
     assert.equal(reading.listReadingUnits().length, 2);
     assert.equal(store.listReadingPackages().filter(entry => entry.builtIn).length, 2);
   } finally { main.close(); }
+});
+
+test('built-in consolidation retires an equivalent level pack and keeps the pinned draft and score', async t => {
+  const f = packageFixture(t);
+  const legacy = dataFor(f, { packageId: 'genshinwords.level.entry' });
+  await install(f, legacy);
+  const id = legacy.units[0].definition.id;
+  const oldRevision = f.store.getReadingContentRevision(id);
+  const attempt = f.reading.getReadingUnit(id);
+  f.reading.saveReadingDraft(attempt.attemptId, answers(legacy));
+  const bundled = structuredClone(legacy);
+  bundled.manifest.id = 'genshinwords.base';
+  bundled.manifest.version = '1.2.0';
+  const fileName = bundled.images[0].path.split('/').at(-1);
+  bundled.images[0].path = 'merged/' + fileName;
+  bundled.units[0].definition.coverPath = bundled.images[0].path;
+  const file = fileFor(f, bundled);
+  // An imported third-party file cannot claim this ownership transfer.
+  await assert.rejects(f.store.previewReadingPackageFile(file), /篇目编号.*冲突/);
+  f.context.close();
+
+  for (let boot = 0; boot < 2; boot++) {
+    const context = loadMain(f.contentPath, f.progressPath, { bundledReadingPackagePath: file });
+    try {
+      const store = context.load('reading-package-store'), reading = context.load('reading');
+      assert.deepEqual(store.listReadingPackages().map(p => [p.id, p.status]), [['genshinwords.base', 'active']]);
+      assert.deepEqual(reading.listReadingUnits().map(u => u.id), [id]);
+      const old = reading.getReadingUnit(id, false, attempt.attemptId);
+      assert.deepEqual(old.answers, answers(legacy));
+      assert.match(old.coverPath, new RegExp(oldRevision));
+      assert.equal(old.updateAvailable, true);
+      assert.notEqual(store.getReadingContentRevision(id), oldRevision);
+      if (boot === 0) {
+        const result = reading.submitReadingPaper(old.attemptId, answers(legacy), 'legacy-submit');
+        assert.equal(result.earnedCount, 3);
+        const fresh = reading.getReadingUnit(id, true);
+        assert.notEqual(fresh.attemptId, attempt.attemptId);
+        const repeat = reading.submitReadingPaper(fresh.attemptId, answers(legacy), 'merged-submit');
+        assert.equal(repeat.earnedCount, 0);
+      } else assert.equal(old.paperResult.score, 3);
+    } finally {
+      context.close();
+    }
+  }
 });

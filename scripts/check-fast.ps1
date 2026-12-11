@@ -3,10 +3,14 @@ Push-Location (Split-Path -Parent $PSScriptRoot)
 try {
     & npm.cmd run reading:build-base
     if ($LASTEXITCODE -ne 0) { throw '基础阅读包制作与校验失败' }
+    & npm.cmd run reading:build-bundled
+    if ($LASTEXITCODE -ne 0) { throw '完整内置阅读题库合并失败' }
     & npm.cmd run words:build-base
     if ($LASTEXITCODE -ne 0) { throw '基础词书包制作与校验失败' }
     & npm.cmd run typecheck
     if ($LASTEXITCODE -ne 0) { throw "类型检查失败（退出码 $LASTEXITCODE）" }
+    & npm.cmd run test:word-list
+    if ($LASTEXITCODE -ne 0) { throw '单词表导入回归失败' }
     & npm.cmd run test:ipc
     if ($LASTEXITCODE -ne 0) { throw "IPC 接口回归失败（退出码 $LASTEXITCODE）" }
     & npm.cmd run test:content-packages

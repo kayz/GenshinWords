@@ -121,19 +121,12 @@ async function submitPaper() {
   if (await evaluate('!!document.querySelector(".rd-celebration")')) await click('收好啦！');
   await waitFor('!document.querySelector(".rd-celebration")&&!!document.querySelector(".rd-bilingual-paragraph")');
 }
-async function directory() {
-  await click('← 返回故事目录');
+async function openPackageTools() {
+  await evaluate('document.querySelector(".rd-package-tools").open=true');
   await waitFor('!!document.querySelector(".rd-packages")&&!document.querySelector(".rd-packages")?.getAttribute("aria-busy").includes("true")');
 }
 async function openUnit(id) {
-  const selector = JSON.stringify('[data-reading-unit="' + id + '"] button');
-  await waitFor(`!!document.querySelector(${selector})&&!document.querySelector(${selector}).disabled`);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const clicked = await evaluate(`(()=>{const el=document.querySelector(${selector});if(!el||el.disabled)return false;el.click();return true;})()`);
-    if (clicked) break;
-    await delay(80);
-  }
-  await waitFor('!!document.querySelector("img.rd-banner")?.naturalWidth&&!!document.querySelector(".rd-question")');
+  await open('/reading?unitId=' + encodeURIComponent(id), '!!document.querySelector("img.rd-banner")?.naturalWidth&&!!document.querySelector(".rd-question")');
 }
 async function previewFile(file, action) {
   nextOpenFile = file;
@@ -271,7 +264,8 @@ function registerContext() {
   });
 
   await open('/reading', '!!document.querySelector(".rd-packages")&&!document.querySelector(".rd-packages").textContent.includes("看看本机书架")');
-  assert.equal(await evaluate('document.querySelectorAll(".rd-unit-card").length'), 0);
+  await openPackageTools();
+  assert.equal(await evaluate('document.querySelectorAll("#reading-unit-title").length'), 0);
   await inspect('empty-catalog-1024x768'); await capture('01-empty-catalog-1024x768');
   nextOpenFile = null;
   await click('导入阅读包');
@@ -292,17 +286,17 @@ function registerContext() {
   cases.push({ name: 'clean-profile-preview-cancel', ok: true });
 
   await previewFile(primaryFile, '新增阅读包'); await confirmPackage();
-  await waitFor('document.querySelectorAll(".rd-unit-card").length===1');
+  await waitFor('document.querySelectorAll("#reading-unit-title").length===1');
   assert.equal(packages.listReadingPackages()[0].builtIn, false);
   assert.equal(reading.listReadingUnits().length, 1);
   await inspect('installed-catalog-1024x768'); await capture('04-installed-catalog-1024x768');
   const registryBeforeDuplicate = fs.readFileSync(path.join(packageDirectory, 'registry.json'), 'utf8');
   await previewFile(primaryFile, '已安装相同版本，无需更新'); await confirmPackage(true);
   assert.equal(fs.readFileSync(path.join(packageDirectory, 'registry.json'), 'utf8'), registryBeforeDuplicate);
-  assert.equal(await evaluate('document.querySelectorAll(".rd-unit-card").length'), 1);
+  assert.equal(await evaluate('document.querySelectorAll("#reading-unit-title").length'), 1);
   nextOpenFile = corruptFile; await click('导入阅读包');
   await waitFor('!!document.querySelector(".rd-package-operation-error")');
-  assert.equal(await evaluate('document.querySelectorAll(".rd-unit-card").length'), 1);
+  assert.equal(await evaluate('document.querySelectorAll("#reading-unit-title").length'), 1);
   assert.equal(reading.listReadingUnits().length, 1);
   await inspect('corrupt-file-keeps-catalog-1024x768'); await capture('05-corrupt-file-keeps-catalog-1024x768', '.rd-packages');
   await previewFile(changedFile, '已安装相同版本，无需更新');
@@ -315,7 +309,7 @@ function registerContext() {
   cases.push({ name: 'duplicate-corrupt-and-changed-file-preserve-catalog', ok: true });
 
   await openUnit(unitId);
-  assert.equal(await evaluate('!!document.querySelector(".rd-packages")'), false, 'Import belongs in the directory');
+  assert.equal(await evaluate('document.querySelector(".rd-package-tools").open'), false, 'Package tools are collapsed on entry');
   const originalBanner = await evaluate('document.querySelector("img.rd-banner").src');
   await inspect('imported-reading-banner-1024x768', true); await capture('06-imported-reading-banner-1024x768', '#reading-passage');
   const paragraphs = reading.getReadingUnit(unitId).paragraphs;
@@ -347,24 +341,26 @@ function registerContext() {
   const originalPdfImages = await exportPdf('imported-reading-v1', firstRound.attemptId);
   cases.push({ name: 'actual-imported-answer-analysis-collection-and-pdf', questions: bankUnit.questions.length, ok: true });
 
-  await directory(); await previewFile(sharedFile, '新增阅读包'); await confirmPackage();
-  await waitFor('document.querySelectorAll(".rd-unit-card").length===2');
+  await openPackageTools(); await previewFile(sharedFile, '新增阅读包'); await confirmPackage();
+  await waitFor('document.querySelector(".rd-training-progress")?.textContent.includes("1 / 2")');
   await openUnit(sharedUnitId); await fillPaper(bankUnit); await submitPaper();
   assert.equal(reading.getReadingUnit(sharedUnitId).paperResult.earnedCount, 0, 'Shared logical qIDs must not award twice across packages');
   assert.equal(rewards.getRewards().readingTotal, bankUnit.questions.length);
   cases.push({ name: 'shared-question-ids-preserve-global-reward-dedupe', ok: true });
 
-  await directory(); await openUnit(unitId); await click('再读再答一次');
+  await openUnit(unitId); await click('再读再答一次');
   await waitFor('!!document.querySelector("#reading-questions button[type=submit]")');
   await choose(bankUnit.questions[0], bankUnit.questions[0].expected);
-  await directory();
+  await waitFor('document.body.innerText.includes("答案先帮你记着啦。")');
+  await openPackageTools();
   const draft = reading.getReadingUnit(unitId);
   assert.equal(draft.answers[bankUnit.questions[0].id], bankUnit.questions[0].expected);
   assert.equal(draft.paperResult, null);
   await previewFile(upgradeFile, '更新已有阅读包');
   assert.ok((await evaluate('document.querySelector(".rd-package-preview").innerText')).includes('当前版本 1.0.0'));
   await inspect('upgrade-preview-1024x768'); await capture('09-upgrade-preview-1024x768', '.rd-package-preview');
-  await confirmPackage(); await waitFor('document.querySelector(".rd-unit-card")?.textContent.includes("新版")');
+  await confirmPackage();
+  assert.equal(reading.listReadingUnits().find(item => item.id === unitId).title, upgraded.units[0].definition.title);
   await openUnit(unitId);
   await waitFor('!!document.querySelector(".rd-version-notice")');
   assert.equal(reading.getReadingUnit(unitId).attemptId, draft.attemptId);
@@ -413,7 +409,7 @@ function registerContext() {
   assert.equal(await evaluate('document.querySelector("img.rd-banner").src'), originalBanner);
   assert.equal(reading.getReadingUnit(unitId).attemptId, current.attemptId, 'Opening history must not replace the default current round');
   await inspect('historical-collection-source-1024x768', true); await capture('14-historical-collection-source-1024x768', '#reading-analysis');
-  await directory(); await openUnit(unitId);
+  await openUnit(unitId);
   await waitFor('document.querySelector(".rd-analysis")?.textContent.includes(' + JSON.stringify(NEW_EXPLANATION) + ')');
   assert.ok(!(await evaluate('location.hash')).includes('attemptId='), 'Directory reads the current round without a historical pin');
 
@@ -448,7 +444,8 @@ function registerContext() {
   fs.writeFileSync(damagedRevision, 'isolated secondary package corruption', 'utf8');
   for (const channel of Object.keys(context.load('ipc').handlers)) ipcMain.removeHandler(channel);
   context.close(); context = undefined; registerContext();
-  await open('/reading', '!!document.querySelector(".rd-package-load-error")&&document.querySelectorAll(".rd-unit-card").length===1');
+  await open('/reading', '!!document.querySelector(".rd-package-load-error")');
+  await openPackageTools();
   assert.ok((await evaluate('document.querySelector(".rd-package-load-error").textContent')).includes(shared.manifest.name));
   assert.equal(context.load('reading').listReadingUnits().length, 1);
   assert.equal(context.load('rewards').getRewards().readingTotal, bankUnit.questions.length);

@@ -11,12 +11,10 @@ files:
   - out/**/*
   - package.json
 
-# The installer carries the program, the default reading set and word books.
-# The default set keeps a few units for every level; full level packages are
-# distributed separately and loaded through the reading package directory.
-# Base databases and raw media are imported separately.
+# Embed the full reading catalog as one offline package.
+# Base dictionaries and raw media are installed separately.
 extraResources:
-  - from: content/reading
+  - from: content/reading-bundled
     to: content/reading
     filter:
       - 'base.gwreading'

@@ -15,7 +15,7 @@ export type { ReadingPackageData, ValidatedReadingPackage } from '../shared/read
 /** These limits apply before materializing assets or activating any content. */
 export const READING_PACKAGE_LIMITS = Object.freeze({
   compressedBytes: 64 * 1024 * 1024, decompressedBytes: 160 * 1024 * 1024,
-  units: 500, questions: 5000, sources: 1000, images: 256,
+  units: 1500, questions: 8000, sources: 1500, images: 256,
   imageBytes: 32 * 1024 * 1024, totalImageBytes: 96 * 1024 * 1024,
   imagePixels: 64 * 1024 * 1024, sourceCharacters: 2 * 1024 * 1024,
 });
@@ -90,7 +90,7 @@ export function canonicalReadingPackageJson(value: unknown): string {
   return JSON.stringify(value);
 }
 function guardJson(value: unknown, depth = 0, budget = { nodes: 0, bytes: 0 }) {
-  if (++budget.nodes > 300000 || depth > 32) fail('JSON', '结构过大或嵌套过深');
+  if (++budget.nodes > 650000 || depth > 32) fail('JSON', '结构过大或嵌套过深');
   if (typeof value === 'string') {
     budget.bytes += Buffer.byteLength(value, 'utf8');
     if (budget.bytes > READING_PACKAGE_LIMITS.decompressedBytes) fail('JSON', '文字和嵌入资源总量超过限制');
@@ -466,6 +466,7 @@ export function validateReadingPackage(input: unknown, options: { appVersion?: s
   const data = JSON.parse(json) as ReadingPackageData;
   const definitions = new Map<string, IndependentReadingDefinition>(), classicUnits = new Map<string, ReadingDefinition>();
   const unitRecords = arr(data.units, 'units', 1, READING_PACKAGE_LIMITS.units);
+  const unitIds = new Set<string>();
   for (const [index, entry] of unitRecords.entries()) {
     const where = `units[${index}]`, record = obj(entry, where, ['kind', 'definition', 'composition', 'legacyGroupId'], ['kind', 'definition']);
     let unitId: string;
@@ -478,7 +479,8 @@ export function validateReadingPackage(input: unknown, options: { appVersion?: s
       if (record.composition !== undefined || record.legacyGroupId !== undefined) fail(where, 'classic 不能指定组合字段');
       const unit = classic(record.definition, sourceMap, exactImages, where); unitId = unit.id; classicUnits.set(unitId, unit);
     } else fail(where, '篇目种类无效');
-    if (unitRecords.slice(0, index).some(prior => (prior as { definition: { id: string } }).definition.id === unitId)) fail(where, '重复篇目ID');
+    if (unitIds.has(unitId)) fail(where, '重复篇目ID');
+    unitIds.add(unitId);
   }
   const groups = new Map<string, ReadingPaperDefinition>();
   for (const [index, entry] of arr(data.legacyGroups, 'legacyGroups', 0, 100).entries()) {

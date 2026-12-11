@@ -4,17 +4,18 @@
 
 GitHub 用于程序源码、工具、文档和版本说明。**现有学习资源不上传到 GitHub 仓库或 GitHub Release**：包括词库、词书清单、剧情与阅读作者内容、成品内容包及配套图片和发音。
 
-安装程序目前内含基础阅读包和 11 本词书，因此安装程序也通过独立下载渠道提供。GitHub Release 可记录程序版本、变更和下载页链接，不附带现有资源。下载地址由维护者手工填入 [README](../README.md#下载地址)。
+安装程序目前内含完整阅读题库和 11 本词书，因此安装程序也通过独立下载渠道提供。GitHub Release 可记录程序版本、变更和下载页链接，不附带现有资源。下载地址由维护者手工填入 [README](../README.md#下载地址)。
 
 内容作者可以按授权通过自己选择的渠道分享自己的内容；本项目现有资源按上述约定分发。
 
 ## 构建安装程序
 
-默认目标是 Windows x64 NSIS 安装程序。它包含程序、图标、基础阅读包和 11 个词书包；不包含大型基础数据库、散图片/音频或 assets.asar。
+默认目标是 Windows x64 NSIS 安装程序。它包含程序、图标、完整阅读题库和 11 个词书包；不包含大型基础数据库、散图片/音频或 assets.asar。
 
 需要 Windows、PowerShell 7、Node.js 22.12 或更新版本、项目依赖，以及另行取得的基础阅读和词书作者目录：
 
-- `reading-library/base/`：阅读作者 JSON 与配套资料。
+- `reading-library/base/`：基础阅读作者 JSON 与配套资料。
+- `content/reading/level-*.gwreading`：八个级别的制作输入。构建时结合本地 `content/materials.db` 和 `content/images/` 匹配题图并合并，图片在包内共用。
 - `content-library/word-books/`：现有 11 本词书的作者 JSON。
 
 这些现有作者资源不在 GitHub 源码中分发；维护者通过下载渠道另外提供，取得后恢复到相应路径。构建所需工具可能需要联网下载，成品运行与内容导入离线。
@@ -26,7 +27,7 @@ npm run build:win
 Get-FileHash -Algorithm SHA256 dist/installer/GenshinWords-*-setup-x64.exe
 ```
 
-`build:win` 调用 `build:installer`，配置为 `electron-builder.install.yml`，输出在 `dist/installer/`。生成的 content/reading 和 content/word-books 是构建输出，不是第二份作者源。
+`build:win` 调用 `build:installer`，配置为 `electron-builder.install.yml`，输出在 `dist/installer/`。安装器内的 `content/reading/base.gwreading` 来自 `content/reading-bundled/base.gwreading`，由 `npm run reading:build-bundled` 生成。发行目录只需提供安装程序、基础素材包和对应的 SHA-256 清单。
 
 完整发布检查还需要本地完整的 `content/` 工作资料，包括采集库和匹配索引；导入到用户目录的成品包不等同于这些工作文件。资料齐备后运行：
 
@@ -88,4 +89,4 @@ npm run reading:validate -- release/my-reading.gwreading
 
 ## 1.3.1 发布状态
 
-当前安装程序仅带 base.gwreading 缺省阅读包，八个完整级别补充包独立分发。运行 node scripts/audit-release.cjs 检查九包数量和编号一致性。数量、教学审核边界及 macOS、资料保护和开源范围建议见[1.3.1 发布检查](release-review-1.3.1.md)。
+1.3.1 安装程序仅带缺省阅读包，八个级别补充包独立分发。运行 node scripts/audit-release.cjs 检查九包数量和编号一致性。数量、教学审核边界及 macOS、资料保护和开源范围建议见[1.3.1 发布检查](release-review-1.3.1.md)。

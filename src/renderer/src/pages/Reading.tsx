@@ -1,9 +1,9 @@
-import ReadingPaperBody, { readingPracticeLabel } from '../components/ReadingPaperBody';
+import ReadingPaperBody from '../components/ReadingPaperBody';
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  READING_LEVELS, type ReadingAnalysis, type ReadingLevel, type ReadingPaperResult,
+  READING_LEVELS, drawReadingUnit, type ReadingAnalysis, type ReadingLevel, type ReadingPaperResult,
   type ReadingUnit, type ReadingUnitSummary,
 } from '../../../shared/reading';
 import { tokenizeClickable } from '../lib/text';
@@ -17,10 +17,13 @@ const levelEntries = Object.entries(READING_LEVELS) as Array<[ReadingLevel, stri
 function isLevel(value: string | null): value is ReadingLevel {
   return value !== null && Object.hasOwn(READING_LEVELS, value);
 }
+function unitLevelFallback(saved: string | null): ReadingLevel {
+  return isLevel(saved) ? saved : 'sh_zhongkao';
+}
 interface DraftSnapshot { attemptId: string; answers: Record<string, string>; locked: boolean }
 
 export default function Reading() {
-  const { pickerOpen } = useTraveler();
+  const { pickerOpen, choice } = useTraveler();
   const [params, setParams] = useSearchParams();
   const requestedUnit = params.get('unitId') || '';
   const requestedAttempt = params.get('attemptId') || '';
@@ -29,9 +32,13 @@ export default function Reading() {
   const parsedParagraph = /^[1-9]\d*$/.test(paragraphParam) ? Number(paragraphParam) : 0;
   const requestedParagraph = Number.isSafeInteger(parsedParagraph) ? parsedParagraph : 0;
   const requestedLevel = params.get('level');
-  const [level, setLevel] = useState<ReadingLevel>(() => isLevel(requestedLevel) ? requestedLevel : 'sh_zhongkao');
-  const [units, setUnits] = useState<ReadingUnitSummary[]>([]);
+  const savedLevel = localStorage.getItem('genshinwords.readingLevel');
+  const selectedLevel = isLevel(requestedLevel) ? requestedLevel : unitLevelFallback(savedLevel);
   const [unit, setUnit] = useState<ReadingUnit | null>(null);
+  const level = unit?.id === requestedUnit ? unit.level : selectedLevel;
+  const [catalog, setCatalog] = useState<{ level: ReadingLevel; units: ReadingUnitSummary[] } | null>(null);
+  const units = catalog?.level === level ? catalog.units : [];
+  const completed = units.filter(item => item.completedAttemptId);
   const [banner, setBanner] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [paper, setPaper] = useState<ReadingPaperResult | null>(null);
@@ -64,7 +71,8 @@ export default function Reading() {
 
   function restoreUnit(next: ReadingUnit) {
     const restoredAnswers = next.paperResult?.answers || next.answers || {};
-    setUnit(next); setLevel(next.level); setAnswers(restoredAnswers);
+    setUnit(next); setAnswers(restoredAnswers);
+    localStorage.setItem('genshinwords.readingLevel', next.level);
     setPaper(next.paperResult || null); setViewed(!!next.answersViewed);
     if (next.answersViewed && !next.paperResult) setNotice('PDF里有答案哦，这一轮就当热身，重开一轮再来拿奖励吧！');
     setRewardVisible(!!next.paperResult?.earnedCount && !!(next.rewardAnimationPending ?? next.paperResult.rewardAnimationPending));
@@ -86,17 +94,20 @@ export default function Reading() {
   }
 
   useEffect(() => {
-    if (!requestedUnit && isLevel(requestedLevel)) setLevel(requestedLevel);
-  }, [requestedUnit, requestedLevel]);
-  useEffect(() => {
     let active = true;
     setListLoading(true); setListError('');
     void window.api.listReadingUnits(level).then(
-      (next) => { if (active) setUnits(next); },
+      (next) => { if (active) setCatalog({ level, units: next }); },
       () => { if (active) setListError('派蒙还没找到这一摞故事，再翻一次看看吧。'); },
     ).finally(() => { if (active) setListLoading(false); });
     return () => { active = false; };
-  }, [level, listReload, requestedUnit]);
+  }, [level, listReload]);
+
+  useEffect(() => {
+    if (requestedUnit || listLoading || listError || packageBusy || catalog?.level !== level) return;
+    const next = drawReadingUnit(catalog.units);
+    if (next) setParams({ level, unitId: next.id }, { replace: true });
+  }, [requestedUnit, level, catalog, listLoading, listError, packageBusy, setParams]);
 
   useEffect(() => {
     const request = ++generation.current;
@@ -136,9 +147,7 @@ export default function Reading() {
           setParams(canonical, { replace: true });
           return;
         }
-        const image = await window.api.getReadingBanner(location.unitId, undefined, next.attemptId).catch(() => null);
-        if (request !== generation.current) return;
-        restoreUnit(next); setBanner(image);
+        restoreUnit(next);
         if (next.paperResult) await loadAnalysis(next.attemptId, request);
       } catch {
         if (request === generation.current) setError('这篇故事还没翻开，派蒙陪你再试一次。');
@@ -152,6 +161,15 @@ export default function Reading() {
       }
     };
   }, [requestedUnit, requestedAttempt, reload]);
+
+  useEffect(() => {
+    if (!unit) return;
+    let active = true;
+    void window.api.getReadingBanner(unit.id, undefined, unit.attemptId).catch(() => null).then(image => {
+      if (active) setBanner(image);
+    });
+    return () => { active = false; };
+  }, [unit?.id, unit?.attemptId, choice]);
 
   useEffect(() => {
     if (!unit || locked || submitting || exporting || unitLoading) return;
@@ -228,31 +246,32 @@ export default function Reading() {
     }
     return request === generation.current;
   }
-  async function directory(nextLevel = level) {
-    if (packageBusy) return;
+  async function selectLevel(nextLevel: ReadingLevel) {
+    if (busy || mutationLock.current || nextLevel === level) return;
     if (!await savePendingDraft()) return;
-    setLevel(nextLevel); setParams({ level: nextLevel });
+    localStorage.setItem('genshinwords.readingLevel', nextLevel);
+    setParams({ level: nextLevel });
+    window.scrollTo({ top: 0 });
+  }
+  async function openCompleted(item: ReadingUnitSummary) {
+    if (busy || mutationLock.current || !item.completedAttemptId || !await savePendingDraft()) return;
+    setParams({ level: item.level, unitId: item.id, attemptId: item.completedAttemptId });
+    window.scrollTo({ top: 0 });
   }
   async function nextReading() {
-    if (!unit || busy || mutationLock.current) return;
+    if (!unit || !paper || busy || mutationLock.current) return;
     const request = generation.current;
     mutationLock.current = true; setNavigating(true); setError(''); setNotice('');
     try {
-      if (!await savePendingDraft()) return;
-      // Read current persisted results so a just-submitted perfect round is skipped.
       const available = await window.api.listReadingUnits(unit.level);
       if (request !== generation.current) return;
-      setUnits(available);
-      const current = available.findIndex(item => item.id === unit.id);
-      const ordered = current < 0 ? available : [...available.slice(current + 1), ...available.slice(0, current)];
-      const next = ordered.find(item => item.id !== unit.id && item.completionStatus !== 'perfect');
+      setCatalog({ level: unit.level, units: available });
+      const next = drawReadingUnit(available, unit.id);
       if (next) {
-        setParams({ level: next.level, unitId: next.id });
+        setParams({ level: unit.level, unitId: next.id }, { replace: true });
         requestAnimationFrame(() => window.scrollTo({ top: 0 }));
       } else {
-        setNotice(available.length && available.every(item => item.completionStatus === 'perfect')
-          ? '这一层的故事都答对啦！回目录换一层书架看看吧。'
-          : '这一层没有其他待挑战的故事啦，可以重读这一篇，或者回目录换个级别看看！');
+        setNotice('这个级别的故事都做过啦！可以换个级别，或重做这一篇。');
         requestAnimationFrame(() => jumpTo('reading-notice'));
       }
     } catch {
@@ -284,6 +303,13 @@ export default function Reading() {
       const result = await window.api.submitReadingPaper(attemptId, answers, paperCommand.current.id);
       if (request !== generation.current) return;
       setPaper(result); setAnswers(result.answers);
+      setCatalog(previous => {
+        if (!previous) return previous;
+        return { ...previous, units: previous.units.map(item => {
+          if (item.id !== unit.id || item.completionStatus === 'perfect') return item;
+          return { ...item, completionStatus: result.correct === result.total ? 'perfect' : 'completed', completedAttemptId: attemptId };
+        }) };
+      });
       setRewardVisible(result.earnedCount > 0 && result.rewardAnimationPending);
       snapshot.current = { attemptId, answers: result.answers, locked: true };
       lastSaved.current = JSON.stringify(result.answers);
@@ -354,9 +380,7 @@ export default function Reading() {
       if (!await savePendingDraft()) return;
       const next = await window.api.getReadingUnit(unit.id, true);
       if (request !== generation.current) return;
-      const image = await window.api.getReadingBanner(next.id, undefined, next.attemptId).catch(() => null);
-      if (request !== generation.current) return;
-      restoreUnit(next); setBanner(image); setAnalysis(null); setNotice('新的答卷准备好啦，再读一遍故事吧！');
+      setBanner(null); restoreUnit(next); setAnalysis(null); setNotice('新的答卷准备好啦，再读一遍故事吧！');
       if (requestedAttempt) setParams({ level: next.level, unitId: next.id }, { replace: true });
       paperCommand.current = null;
       requestAnimationFrame(() => jumpTo('reading-passage'));
@@ -368,22 +392,25 @@ export default function Reading() {
     <div className="gw-eyebrow">派蒙的故事时间</div>
     <h1 className="gw-hero-title">提瓦特大陆有太多故事</h1>
     <p className="gw-hero-sub rd-intro">背单词累了吗？来读读故事吧，答对题有奖励哦。</p>
+    <div className="rd-levels" role="group" aria-label="选择阅读级别">{levelEntries.map(([key, label]) =>
+      <button key={key} type="button" className={'gw-btn ' + (key === level ? 'rd-level-active' : 'gw-btn-ghost')} aria-pressed={key === level} disabled={busy} onClick={() => void selectLevel(key)}>{label}</button>)}</div>
+    {units.length > 0 ? <p className="gw-muted rd-training-progress">本级已完成 {completed.length} / {units.length} 篇</p> : null}
+    {completed.length > 0 ? <details key={level} className="rd-reading-history">
+      <summary>查看已完成的篇目</summary>
+      <ul>{completed.map(item => <li key={item.id}>
+        <button type="button" className="rd-text-button" disabled={busy} onClick={(event) => {
+          const details = event.currentTarget.closest('details');
+          void openCompleted(item).then(() => { if (details) details.open = false; });
+        }}>{item.title}</button>
+        <span className={'rd-completion-badge' + (item.completionStatus === 'perfect' ? ' rd-completion-perfect' : '')}>{item.completionStatus === 'perfect' ? '✦ 已全对' : '✓ 已做过'}</span>
+      </li>)}</ul>
+    </details> : null}
     {!requestedUnit ? <>
-      <ReadingPackageManager onImported={() => setListReload((value) => value + 1)} onBusyChange={setPackageBusy} />
-      <div className="rd-levels" role="group" aria-label="选择阅读级别">{levelEntries.map(([key, label]) =>
-        <button key={key} type="button" className={'gw-btn ' + (key === level ? 'rd-level-active' : 'gw-btn-ghost')} aria-pressed={key === level} disabled={packageBusy} onClick={() => void directory(key)}>{label}</button>)}</div>
-      <div className="rd-catalog-heading"><h2>{READING_LEVELS[level]}</h2><Link to="/practice">再背一会儿单词 →</Link></div>
-      {listError ? <div className="gw-error" role="alert"><p>{listError}</p><button type="button" className="gw-btn gw-btn-ghost" onClick={() => setListReload((value) => value + 1)}>再找找故事</button></div> : null}
-      {listLoading ? <p className="gw-muted" role="status">派蒙翻翻故事书…</p> : !units.length && !listError ? <div className="gw-panel"><p>这层书架还空着，去别处看看吧。</p></div>
-        : <div className="rd-catalog">{units.map((item) => <article key={item.id} className="gw-panel rd-unit-card" data-reading-unit={item.id} data-reading-status={item.completionStatus}>
-          <div className="gw-eyebrow rd-reading-meta"><span>{readingPracticeLabel(item.practiceType)}</span><span>{item.wordCount} 词</span><span>{item.questionCount} 题</span>{item.estimatedMinutes ? <span>建议 {item.estimatedMinutes} 分钟</span> : null}</div>
-          <div className="rd-unit-title"><h3>{item.title}</h3>{item.completionStatus !== 'unsubmitted' ? <span className={'rd-completion-badge ' + (item.completionStatus === 'perfect' ? 'rd-completion-perfect' : '')}><span aria-hidden="true">{item.completionStatus === 'perfect' ? '✦' : '✓'}</span>{item.completionStatus === 'perfect' ? '已全对' : '已做过'}</span> : null}</div>
-          {item.packageName ? <p className="gw-muted rd-unit-package">{item.packageName}{item.contentVersion ? ` · 版本 ${item.contentVersion}` : ''}</p> : null}
-          <button type="button" className="gw-btn" disabled={packageBusy} onClick={() => setParams({ level: item.level, unitId: item.id })}>读读这个故事</button>
-        </article>)}</div>}
+      {listError ? <div className="gw-error" role="alert"><p>{listError}</p><button type="button" className="gw-btn gw-btn-ghost" onClick={() => setListReload(value => value + 1)}>再找找故事</button></div>
+        : listLoading || catalog?.level !== level || units.some(item => item.completionStatus === 'unsubmitted') ? <p className="gw-muted" role="status">派蒙在挑一篇故事…</p>
+        : <div className="gw-panel"><p>{units.length ? '这个级别的故事都做过啦！换个级别继续读吧。' : '这层书架还空着，去别处看看吧。'}</p></div>}
     </> : <>
       <div className="gw-actions rd-toolbar">
-        <button type="button" className="gw-btn gw-btn-ghost" disabled={busy} onClick={() => void directory()}>← 返回故事目录</button>
         {unit ? <button type="button" className="gw-btn gw-btn-ghost" disabled={busy} onClick={() => void exportPdf()}>{exporting ? '派蒙在装进背包…' : '保存题目与解析 PDF'}</button> : null}
         {unit && viewed && !paper ? <button type="button" className="gw-btn gw-btn-ghost" disabled={busy} onClick={() => void startNew()}>重新挑战</button> : null}
       </div>
@@ -439,10 +466,13 @@ export default function Reading() {
             </div>
             <div className="gw-panel rd-analysis-block"><h3>单词解释</h3><dl className="rd-glossary">{analysis.glossary.map((item,index) => <div key={item.kind + '-' + item.term+'-'+index}><dt lang="en">{item.term}</dt><dd>{item.explanation}</dd></div>)}</dl></div>
           </>}
-          <div className="gw-actions rd-footer-actions"><button type="button" className="gw-btn" disabled={busy} onClick={() => void nextReading()}>{navigating ? '派蒙找下一篇…' : '下一篇阅读 →'}</button><button type="button" className="gw-btn gw-btn-ghost" disabled={busy} onClick={() => void directory()}>返回故事目录</button><button type="button" className="gw-btn gw-btn-ghost" disabled={busy} onClick={() => void startNew()}>再读再答一次</button><Link to="/collection" className="gw-btn gw-btn-ghost">看看收藏词表</Link></div>
+          <div className="gw-actions rd-footer-actions"><button type="button" className="gw-btn" disabled={busy} onClick={() => void nextReading()}>{navigating ? '派蒙找下一篇…' : '下一篇阅读 →'}</button><button type="button" className="gw-btn gw-btn-ghost" disabled={busy} onClick={() => void startNew()}>再读再答一次</button><Link to="/collection" className="gw-btn gw-btn-ghost">看看收藏词表</Link></div>
         </section> : null}
       </> : null}
     </>}
+    <details className="rd-package-tools"><summary>管理阅读包</summary>
+      <ReadingPackageManager onImported={() => setListReload(value => value + 1)} onBusyChange={setPackageBusy} />
+    </details>
     {unit && wordSelection ? <ReadingWordPopup key={unit.attemptId + '-' + wordSelection.paragraph + '-' + wordSelection.start} selection={wordSelection} attemptId={unit.attemptId} onClose={() => setWordSelection(null)} /> : null}
     {paper && rewardVisible && !pickerOpen ? <ReadingRewardAnimation key={paper.attemptId} count={paper.earnedCount} onFinish={acknowledgeReward} /> : null}
   </section>;

@@ -103,6 +103,15 @@ async function inspect(name, banner = false) {
 }
 async function choose(question, answer) {
   const form = JSON.stringify('reading-q-' + question.id), value = JSON.stringify(answer);
+  if (question.type === 'multi') {
+    const options = new Set(answer.split(','));
+    const current = await evaluate(`Array.from(document.getElementById(${form}).querySelectorAll('input[type=checkbox]:checked')).map(input=>input.value)`);
+    const selected = new Set(current);
+    const toggle = id => evaluate(`Array.from(document.getElementById(${form}).querySelectorAll('input[type=checkbox]')).find(input=>input.value===${JSON.stringify(id)}).click()`);
+    for (const id of selected) if (!options.has(id)) await toggle(id);
+    for (const id of options) if (!selected.has(id)) await toggle(id);
+    return;
+  }
   await evaluate(`(()=>{const form=document.getElementById(${form});const select=form.querySelector('select');if(select){Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(select,${value});select.dispatchEvent(new Event('change',{bubbles:true}));return;}const radio=Array.from(form.querySelectorAll('input[type="radio"]')).find(input=>input.value===${value});if(radio){radio.click();return;}const input=form.querySelector('input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${value});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
 }
 
@@ -124,7 +133,7 @@ async function fillPaper(unit, wrongId) {
   }
 }
 async function currentAnswers() {
-  return evaluate('Object.fromEntries(Array.from(document.querySelectorAll(".rd-question")).map(section=>[section.id.slice("reading-q-".length),section.querySelector("select")?.value||section.querySelector("input[type=radio]:checked")?.value||section.querySelector("input:not([type=radio])")?.value||""]))');
+  return evaluate('Object.fromEntries(Array.from(document.querySelectorAll(".rd-question")).map(section=>[section.id.slice("reading-q-".length),section.querySelector("select")?.value||section.querySelector("input[type=radio]:checked")?.value||section.querySelector("input:not([type=radio],[type=checkbox])")?.value||Array.from(section.querySelectorAll("input[type=checkbox]:checked")).map(input=>input.value).sort().join(",")]))');
 }
 async function press(keyCode) {
   win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
@@ -165,14 +174,14 @@ async function openBilingualWord(paragraph, tokenIndex) {
     requests.push(details.url); callback({ cancel: true });
   });
 
-  await open('/reading', '!!document.querySelector(".rd-unit-card")');
+  await open('/reading', '!!document.querySelector("#reading-unit-title")');
   assert.equal(await evaluate('document.querySelector(".gw-hero-title").textContent'), '提瓦特大陆有太多故事');
   assert.equal(await evaluate('document.querySelector(".rd-intro").textContent'), '背单词累了吗？来读读故事吧，答对题有奖励哦。');
-  assert.ok((await evaluate('document.querySelector(".rd-catalog-heading").innerText')).includes('上海中考'));
-  await inspect('reading-catalog-1024x768');
-  await capture('reading-catalog-1024x768');
-  assert.equal(await evaluate('document.querySelectorAll(".rd-unit-card").length'), bank.filter(unit => unit.level === 'sh_zhongkao').length);
-  assert.ok(!/整卷|整套阅读|套卷|试卷|卷内篇目/.test(await evaluate('document.body.innerText')), 'Catalog should describe independent stories');
+  assert.equal(await evaluate('document.querySelector(".rd-level-active").innerText'), '上海中考');
+  await inspect('reading-draw-1024x768', true);
+  await capture('reading-draw-1024x768');
+  assert.equal(await evaluate('document.querySelectorAll("#reading-unit-title").length'), 1);
+  assert.match(await evaluate('document.querySelector(".rd-training-progress").textContent'), /本级已完成 0 \/ \d+ 篇/);
 
   const entry = bank.find(unit => unit.level === 'entry');
   const middle = bank.find(unit => unit.level === 'sh_zhongkao' && !unit.paper);
@@ -205,8 +214,6 @@ async function openBilingualWord(paragraph, tokenIndex) {
   await choose(practiceA.questions[0], practiceA.questions[0].expected);
   await delay(900);
   const draftA = reading.getReadingUnit(practiceA.id);
-  await click('← 返回故事目录');
-  await waitFor('!!document.querySelector(".rd-unit-card")');
   await open('/reading?unitId=' + practiceB.id, '!!document.querySelector(".rd-question")');
   assert.equal(reading.getReadingUnit(practiceB.id).paperResult, null);
   assert.ok(!Object.keys(await currentAnswers()).some(id => id in draftA.answers), 'Another reading must not show the first reading questions');
@@ -435,7 +442,7 @@ async function openBilingualWord(paragraph, tokenIndex) {
     ? new Promise((resolve, reject) => heldSaves.push(() => { try { resolve(originalDraftSave(...args)); } catch (error) { reject(error); } }))
     : originalDraftSave(...args);
   await choose(middle.questions[0], middle.questions[0].expected);
-  await click('← 返回故事目录');
+  await click('初中基础');
   for (let retry = 0; !heldSaves.length && retry < 100; retry++) await delay(10);
   assert.ok(heldSaves.length, 'Need an in-flight draft save before navigation');
   await evaluate('Array.from(document.querySelectorAll(".gw-nav a")).find(el=>el.textContent.trim()==="单词自测").click()');
